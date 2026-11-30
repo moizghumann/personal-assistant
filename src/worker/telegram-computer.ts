@@ -74,7 +74,7 @@ async function run(sandbox: Sandbox, command: string, timeout = 15) {
   return result
 }
 
-export function telegramComputer(apiKey: string, botToken: string, attachment?: TelegramAttachment) {
+export function telegramComputer(apiKey: string, botToken: string, attachment?: TelegramAttachment, clerkUserId?: string) {
   const daytona = new Daytona({ apiKey })
   const extension = attachment?.mimeType === 'application/pdf'
     ? '.pdf'
@@ -91,7 +91,7 @@ export function telegramComputer(apiKey: string, botToken: string, attachment?: 
 
   const getSandbox = () => ready ??= (async () => {
     created = await daytona.v0.create(
-      { language: 'typescript', ephemeral: true, autoStopInterval: 5 },
+      { language: 'typescript', ephemeral: true, autoStopInterval: 5, labels: clerkUserId ? { clerkUserId } : undefined },
       { timeout: 35 },
     )
     // Setup uses fixed packages. Block egress before uploading a file or executing agent code.

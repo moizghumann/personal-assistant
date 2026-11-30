@@ -3,31 +3,33 @@
   "main": "agent-worker.ts",
   "compatibility_date": "2026-11-24",
   "compatibility_flags": ["nodejs_compat"],
-  "vars": { "DAYTONA_USE_DEPRECATED_POLLING": "true" },
+  "vars": { "DAYTONA_USE_DEPRECATED_POLLING": "true", "TELEGRAM_DIRECT_WEBHOOK": "false" },
   "observability": { "enabled": true, "traces": { "enabled": true } },
   "secrets": {
-    "required": ["AGENT_WORKER_TOKEN", "NEON_AI_GATEWAY_BASE_URL", "NEON_AI_GATEWAY_TOKEN", "TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "DAYTONA_API_KEY"]
+    "required": ["AGENT_WORKER_TOKEN", "NEON_AI_GATEWAY_BASE_URL", "NEON_AI_GATEWAY_TOKEN", "TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "DAYTONA_API_KEY", "DATABASE_URL", "CLERK_ISSUER_URL", "CLERK_OAUTH_CLIENT_ID", "CLERK_OAUTH_CLIENT_SECRET"]
   },
   "durable_objects": {
     "bindings": [{ "name": "TELEGRAM_CHAT", "class_name": "TelegramChat" }]
   },
   "migrations": [{ "tag": "telegram-chat-v1", "new_sqlite_classes": ["TelegramChat"] }],
   "workflows": [
-    { "name": "prod-telegram", "binding": "TELEGRAM_REPLY", "class_name": "TelegramReplyWorkflow" }
+    { "name": "prod-telegram", "binding": "TELEGRAM_REPLY", "class_name": "TelegramReplyWorkflow" },
+    { "name": "prod-telegram-link", "binding": "TELEGRAM_LINK", "class_name": "TelegramLinkWorkflow" }
   ],
   "env": {
     "dev": {
       "name": "personal-assistant-agent-dev",
-      "vars": { "DAYTONA_USE_DEPRECATED_POLLING": "true" },
+      "vars": { "DAYTONA_USE_DEPRECATED_POLLING": "true", "TELEGRAM_DIRECT_WEBHOOK": "false" },
       "secrets": {
-        "required": ["AGENT_WORKER_TOKEN", "NEON_AI_GATEWAY_BASE_URL", "NEON_AI_GATEWAY_TOKEN", "TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "DAYTONA_API_KEY"]
+        "required": ["AGENT_WORKER_TOKEN", "NEON_AI_GATEWAY_BASE_URL", "NEON_AI_GATEWAY_TOKEN", "TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "DAYTONA_API_KEY", "DATABASE_URL", "CLERK_ISSUER_URL", "CLERK_OAUTH_CLIENT_ID", "CLERK_OAUTH_CLIENT_SECRET"]
       },
       "durable_objects": {
         "bindings": [{ "name": "TELEGRAM_CHAT", "class_name": "TelegramChat" }]
       },
       "migrations": [{ "tag": "telegram-chat-v1", "new_sqlite_classes": ["TelegramChat"] }],
       "workflows": [
-        { "name": "dev-telegram", "binding": "TELEGRAM_REPLY", "class_name": "TelegramReplyWorkflow" }
+        { "name": "dev-telegram", "binding": "TELEGRAM_REPLY", "class_name": "TelegramReplyWorkflow" },
+        { "name": "dev-telegram-link", "binding": "TELEGRAM_LINK", "class_name": "TelegramLinkWorkflow" }
       ]
     }
   }

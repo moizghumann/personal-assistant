@@ -1,0 +1,7 @@
+prefix_rule(
+    pattern = ["npx", "-y", "clerk@latest"],
+    decision = "allow",
+    justification = "The project owner approved Clerk CLI commands for this repository.",
+    match = ["npx -y clerk@latest doctor", "npx -y clerk@latest api /oauth_applications"],
+    not_match = ["npx -y another-package@latest"],
+)

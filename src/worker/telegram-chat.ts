@@ -2,28 +2,22 @@ import { AIChatAgent } from '@cloudflare/ai-chat'
 import { convertToModelMessages, createUIMessageStream, createUIMessageStreamResponse } from 'ai'
 import { generateTelegramAnswer, hasToolCallMarkup, neonRateLimit } from '../ai.js'
 import { sendTelegramReply, TelegramRateLimitError, TelegramRejectedError } from '../telegram-api.js'
-import type { TelegramAttachment, TelegramDocument, TelegramReply } from '../telegram-api.js'
+import type { ScopedTelegramReply, TelegramAttachment, TelegramDocument, TelegramReply } from '../telegram-api.js'
 import { telegramComputer } from './telegram-computer.js'
 import { telegramWeb } from './telegram-web.js'
 
-export type TelegramWorkflowInput = TelegramReply & { previousWorkflowId?: string }
+export type TelegramWorkflowInput = ScopedTelegramReply & { previousWorkflowId?: string }
 
 type Intake = {
   latest?: string
   pending?: TelegramWorkflowInput
 }
 
-export function telegramConversation(message: TelegramReply) {
-  if (message.directTopicId !== undefined) return `${message.chatId}:direct:${message.directTopicId}`
-  if (message.threadId !== undefined) return `${message.chatId}:thread:${message.threadId}`
-  return String(message.chatId)
-}
-
 export class TelegramChat extends AIChatAgent<Env & { FIRECRAWL_API_KEY?: string; DAYTONA_API_KEY?: string }> {
   maxPersistedMessages = 80
   private intake = Promise.resolve()
 
-  async acceptUpdate(message: TelegramReply): Promise<string> {
+  async acceptUpdate(message: ScopedTelegramReply): Promise<string> {
     const accepted = this.intake.then(async () => {
       const storage = this.ctx.storage
       const id = `telegram-${message.updateId}`
@@ -62,7 +56,7 @@ export class TelegramChat extends AIChatAgent<Env & { FIRECRAWL_API_KEY?: string
     await finished
   }
 
-  async replyToUpdate({ updateId, text, attachment, repliedAttachment }: TelegramReply): Promise<string> {
+  async replyToUpdate({ updateId, text, attachment, repliedAttachment, clerkUserId }: ScopedTelegramReply): Promise<string> {
     await this.intake
     if (!await this.waitUntilStable()) throw new Error('Telegram conversation is still busy')
 
@@ -86,6 +80,7 @@ export class TelegramChat extends AIChatAgent<Env & { FIRECRAWL_API_KEY?: string
       id,
       attachment: attachment ?? repliedAttachment ?? storage.get<TelegramAttachment>('telegram-last-attachment'),
       uploaded: attachment !== undefined,
+      clerkUserId,
     })
     const result = await this.saveMessages((history) => {
       const existing = history.findIndex((message) => message.id === id)
@@ -119,10 +114,11 @@ export class TelegramChat extends AIChatAgent<Env & { FIRECRAWL_API_KEY?: string
     if (state === 'answered') throw new Error('Telegram update has already been answered')
     // Record the attempt before calling Neon so a crash cannot trigger a second model call.
     storage.put(receipt, 'generating')
-    const turn = storage.get<{ id: string; attachment?: TelegramAttachment; uploaded: boolean }>('telegram-turn-attachment')
-    const attachment = turn?.id === last.id ? turn.attachment : undefined
+    const savedTurn = storage.get<{ id: string; attachment?: TelegramAttachment; uploaded: boolean; clerkUserId?: string }>('telegram-turn-attachment')
+    const turn = savedTurn?.id === last.id ? savedTurn : undefined
+    const attachment = turn?.attachment
     const daytonaKey = this.env.DAYTONA_API_KEY?.trim()
-    const computer = daytonaKey ? telegramComputer(daytonaKey, this.env.TELEGRAM_BOT_TOKEN, attachment) : undefined
+    const computer = daytonaKey ? telegramComputer(daytonaKey, this.env.TELEGRAM_BOT_TOKEN, attachment, turn?.clerkUserId) : undefined
     const web = telegramWeb(this.env.FIRECRAWL_API_KEY)
     web.instructions += `
 File handling:

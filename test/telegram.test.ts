@@ -88,64 +88,91 @@ test('Neon receives a desktop screenshot as an image tool result', async (t) => 
   assert.equal(step, 2)
 })
 
-test('Hono verifies Telegram updates and replies directly through Neon and Telegram', async (t) => {
-  process.env.TELEGRAM_WEBHOOK_SECRET = 'test-secret'
-  process.env.TELEGRAM_BOT_TOKEN = 'fake-bot-token'
-  process.env.NEON_AI_GATEWAY_BASE_URL = 'https://neon.test'
-  process.env.NEON_AI_GATEWAY_TOKEN = 'fake-neon-token'
-  let neonStatus = 200
-  let telegramStatus = 200
-  const fetchMock = t.mock.method(globalThis, 'fetch', async (destination: string | URL) => {
+test('Hono gates private Telegram updates before invoking the Worker', async (t) => {
+  Object.assign(process.env, {
+    TELEGRAM_WEBHOOK_SECRET: 'test-secret',
+    TELEGRAM_BOT_TOKEN: 'fake-bot-token',
+    DATABASE_URL: 'postgresql://user:password@db.test/db',
+    AGENT_WORKER_URL: 'https://worker.test',
+    AGENT_WORKER_TOKEN: 'worker-token',
+    CLERK_ISSUER_URL: 'https://clerk.test',
+    CLERK_OAUTH_CLIENT_ID: 'client',
+    CLERK_OAUTH_CLIENT_SECRET: 'secret',
+  })
+  let clerkUserId = 'user_linked'
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (destination: string | URL, init: RequestInit) => {
     const url = String(destination)
-    if (url === 'https://neon.test/v1/chat/completions') {
-      if (neonStatus !== 200) return Response.json({ error: { message: 'Unavailable' } }, { status: neonStatus })
+    if (url === 'https://api.test/sql') {
+      const query = JSON.parse(String(init.body))
+      assert.deepEqual(query.params.slice(0, 2), ['telegram', '42'])
+      return Response.json({ rows: clerkUserId ? [[clerkUserId]] : [], fields: [{ name: 'clerk_user_id', dataTypeID: 25 }] })
+    }
+    if (url === 'https://clerk.test/.well-known/openid-configuration') {
       return Response.json({
-        id: 'completion',
-        model: 'meta-llama-3-1-8b-instruct',
-        choices: [{ index: 0, message: { role: 'assistant', content: 'A generated reply.' }, finish_reason: 'stop' }],
-        usage: { prompt_tokens: 10, completion_tokens: 6, total_tokens: 16 },
+        issuer: 'https://clerk.test',
+        device_authorization_endpoint: 'https://clerk.test/oauth/device',
+        token_endpoint: 'https://clerk.test/oauth/token',
+        jwks_uri: 'https://clerk.test/jwks',
+        grant_types_supported: ['urn:ietf:params:oauth:grant-type:device_code'],
       })
     }
-    assert.equal(url, 'https://api.telegram.org/botfake-bot-token/sendMessage')
-    return Response.json({ ok: telegramStatus === 200, result: { message_id: 8 } }, { status: telegramStatus })
+    if (url === 'https://clerk.test/oauth/device') {
+      return Response.json({
+        device_code: 'private-code', user_code: 'ABCD-EFGH', verification_uri: 'https://accounts.clerk.test/device',
+        expires_in: 600, interval: 5,
+      })
+    }
+    if (url === 'https://api.telegram.org/botfake-bot-token/sendMessage') {
+      const body = JSON.parse(String(init.body))
+      assert.match(body.text, /Connect your account/)
+      assert.match(body.text, /ABCD-EFGH/)
+      assert.doesNotMatch(body.text, /private-code/)
+      return Response.json({ ok: true, result: { message_id: 8 } })
+    }
+
+    assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer worker-token')
+    const body = JSON.parse(String(init.body))
+    if (url === 'https://worker.test/telegram/link') {
+      assert.equal(body.deviceCode, 'private-code')
+      assert.equal(body.chatId, 42)
+      assert.equal(body.text, undefined)
+    } else {
+      assert.equal(url, 'https://worker.test/telegram')
+      assert.equal(body.clerkUserId, 'user_linked')
+      assert.equal(body.text, 'read this')
+      assert.equal(body.attachment.fileId, 'file42')
+    }
+    return new Response(null, { status: 202 })
   })
 
   const post = (update: object, secret = 'test-secret') => app.request('/telegram/webhook', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Telegram-Bot-Api-Secret-Token': secret,
-    },
+    headers: { 'Content-Type': 'application/json', 'X-Telegram-Bot-Api-Secret-Token': secret },
     body: JSON.stringify(update),
   })
-
-  const update = { update_id: 1, message: { chat: { id: 42 }, message_id: 7, text: 'hello' } }
-  assert.equal((await post(update, 'wrong-secret')).status, 401)
+  const message = {
+    chat: { type: 'private', id: 42 }, from: { id: 42, is_bot: false }, message_id: 7,
+    caption: 'read this', document: { file_id: 'file42', file_name: 'document.pdf' },
+  }
+  assert.equal((await post({ update_id: 1, message }, 'wrong-secret')).status, 401)
   assert.equal((await post({ update_id: 2, message: {} })).status, 400)
   assert.equal((await post({ update_id: 3 })).status, 204)
-  assert.equal((await post({ update_id: 4, message: { chat: { id: 42 }, message_id: 8 } })).status, 204)
+  assert.equal((await post({ update_id: 4, message: { ...message, chat: { type: 'group', id: 42 } } })).status, 204)
+  assert.equal((await post({ update_id: 5, message: { ...message, from: { id: 43, is_bot: false } } })).status, 400)
   assert.equal(fetchMock.mock.callCount(), 0)
 
-  assert.equal((await post(update)).status, 204)
-  const [generation, send] = fetchMock.mock.calls
-  assert.deepEqual(JSON.parse(generation.arguments[1].body).messages.at(-1), { role: 'user', content: 'hello' })
-  assert.deepEqual(JSON.parse(send.arguments[1].body), {
-    chat_id: 42,
-    text: 'A generated reply.',
-    reply_parameters: { message_id: 7, allow_sending_without_reply: true },
-  })
+  assert.equal((await post({ update_id: 6, message })).status, 204)
+  assert.deepEqual(fetchMock.mock.calls.map((call) => String(call.arguments[0])), [
+    'https://api.test/sql', 'https://worker.test/telegram',
+  ])
 
-  const topicMessage = { ...update.message, is_topic_message: true, message_thread_id: 5 }
-  assert.equal((await post({ ...update, message: topicMessage })).status, 204)
-  assert.equal(JSON.parse(fetchMock.mock.calls.at(-1).arguments[1].body).message_thread_id, 5)
-
-  neonStatus = 503
-  assert.equal((await post(update)).status, 204)
-  assert.match(JSON.parse(fetchMock.mock.calls.at(-1).arguments[1].body).text, /try again/)
-
-  neonStatus = 200
-  telegramStatus = 429
-  assert.equal((await post(update)).status, 502)
+  clerkUserId = ''
+  fetchMock.mock.resetCalls()
+  assert.equal((await post({ update_id: 7, message })).status, 204)
+  assert.deepEqual(fetchMock.mock.calls.map((call) => String(call.arguments[0])), [
+    'https://api.test/sql', 'https://clerk.test/.well-known/openid-configuration', 'https://clerk.test/oauth/device',
+    'https://worker.test/telegram/link', 'https://api.telegram.org/botfake-bot-token/sendMessage',
+  ])
 })
 
 test('The agent sends the reply to the original chat and thread', async (t) => {

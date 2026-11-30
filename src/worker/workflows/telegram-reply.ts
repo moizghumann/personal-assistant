@@ -3,9 +3,8 @@ import type { WorkflowEvent, WorkflowStep } from 'cloudflare:workers'
 import { NonRetryableError } from 'cloudflare:workflows'
 import { getAgentByName } from 'agents'
 import { neonRateLimit, telegramGenerationFailure } from '../../ai.js'
-import { isTelegramReply, sendTelegramTyping } from '../../telegram-api.js'
-import type { TelegramReply } from '../../telegram-api.js'
-import { telegramConversation } from '../telegram-chat.js'
+import { isTelegramReply, sendTelegramTyping, telegramConversation } from '../../telegram-api.js'
+import type { ScopedTelegramReply } from '../../telegram-api.js'
 import type { TelegramWorkflowInput } from '../telegram-chat.js'
 
 export class TelegramReplyWorkflow extends WorkflowEntrypoint<Env, TelegramWorkflowInput> {
@@ -63,7 +62,7 @@ export class TelegramReplyWorkflow extends WorkflowEntrypoint<Env, TelegramWorkf
     }
   }
 
-  private async deliver(step: WorkflowStep, name: string, message: TelegramReply, text: string) {
+  private async deliver(step: WorkflowStep, name: string, message: ScopedTelegramReply, text: string) {
     for (let attempt = 1; ; attempt++) {
       const stepName = attempt === 1 ? name : `${name}-${attempt}`
       const delivery = await step.do(stepName, { retries: { limit: 0, delay: '1 second' } }, async () => {

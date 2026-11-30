@@ -24,11 +24,38 @@ type TelegramUpdate = {
     text?: unknown
     caption?: unknown
     reply_to_message?: TelegramMedia
-    chat?: { id?: unknown }
+    chat?: { id?: unknown; type?: unknown }
+    from?: { id?: unknown; is_bot?: unknown }
     is_topic_message?: boolean
     message_thread_id?: unknown
     direct_messages_topic?: { topic_id?: unknown }
   }
+}
+
+export function parsePrivateTelegramUpdate(input: unknown) {
+  const message = parseTelegramUpdate(input, true)
+  if (!message || typeof message === 'string') return message
+  const source = (input as TelegramUpdate).message
+  if (source?.chat?.type !== 'private' || source.from?.is_bot !== false) return null
+  if (message.chatId <= 0 || source.from.id !== message.chatId) return 'Invalid Telegram sender'
+  return { ...message, telegramUserId: String(source.from.id) }
+}
+
+export type ScopedTelegramReply = TelegramReply & { clerkUserId?: string }
+
+export function telegramConversation(message: ScopedTelegramReply) {
+  const chat = message.clerkUserId ? `clerk:${message.clerkUserId}:telegram:${message.chatId}` : String(message.chatId)
+  if (message.directTopicId !== undefined) return `${chat}:direct:${message.directTopicId}`
+  if (message.threadId !== undefined) return `${chat}:thread:${message.threadId}`
+  return chat
+}
+
+export function isClerkUserId(value: unknown): value is string {
+  return typeof value === 'string' && /^user_[a-zA-Z0-9]{1,128}$/.test(value)
+}
+
+export function isScopedTelegramReply(input: unknown): input is ScopedTelegramReply & { clerkUserId: string } {
+  return isTelegramReply(input) && input.chatId > 0 && isClerkUserId((input as ScopedTelegramReply).clerkUserId)
 }
 
 export function parseTelegramUpdate(input: unknown, acceptFiles = false): TelegramReply | string | null {
@@ -125,7 +152,7 @@ export async function sendTelegramTyping(token: string, message: TelegramReply) 
   }).catch(() => {})
 }
 
-export async function sendTelegramReply(token: string, message: TelegramReply, text: string, document?: TelegramDocument) {
+export async function sendTelegramReply(token: string, message: TelegramReplyIds, text: string, document?: TelegramDocument) {
   const fields = {
     chat_id: message.chatId,
     message_thread_id: message.threadId,
