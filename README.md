@@ -80,6 +80,8 @@ Verify a sandbox checkout, subscription activation, and cancellation before conf
 
 ## Landing page and onboarding
 
+Set `POLICY_SELLER_NAME` and `POLICY_SUPPORT_EMAIL` on the Hono service to publish the Terms of Service, Privacy Policy, and Refund Policy. Both values appear publicly. The homepage links to all three policies and the support email.
+
 The Hono root page starts the setup flow. Users sign in with Clerk, subscribe to Pro, return to check their subscription, then open a chat and link it using the same Google account.
 
 Set `CLERK_PUBLISHABLE_KEY` for the same instance as `CLERK_ISSUER_URL`. The landing page uses `APP_ORIGIN` when set and `PADDLE_CHECKOUT_ORIGIN` otherwise. Configure `TELEGRAM_BOT_USERNAME` for the Telegram Start link and `LINQ_ONBOARDING_NUMBER` in international format as the fallback iMessage line. The page shows the configured channels after the signed Paddle subscription webhook grants Pro.

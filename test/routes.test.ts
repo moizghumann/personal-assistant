@@ -10,6 +10,27 @@ test('Hono serves the root and leaves demo endpoints unregistered', async () => 
   assert.equal((await app.request('/test/ai')).status, 404)
 })
 
+test('Public policy links use the configured seller and support address', async (t) => {
+  const original = process.env
+  process.env = { ...original, POLICY_SELLER_NAME: 'Example & Co', POLICY_SUPPORT_EMAIL: 'support@example.com' }
+  t.after(() => { process.env = original })
+
+  const home = await (await app.request('/')).text()
+  assert.match(home, /<h1>Example &amp; Co, your personal assistant<\/h1>/)
+  for (const [path, title] of [['/terms', 'Terms of Service'], ['/privacy', 'Privacy Policy'], ['/refunds', 'Refund Policy']]) {
+    assert.ok(home.includes(`href="${path}"`))
+    const response = await app.request(path)
+    assert.equal(response.status, 200)
+    const html = await response.text()
+    assert.ok(html.includes(`<h1>${title}</h1>`))
+    assert.ok(html.includes('mailto:support@example.com'))
+  }
+  assert.match(await (await app.request('/terms')).text(), /Example &amp; Co/)
+  delete process.env.POLICY_SUPPORT_EMAIL
+  assert.equal((await app.request('/terms')).status, 404)
+  assert.doesNotMatch(await (await app.request('/')).text(), /Policies and support/)
+})
+
 test('The landing page uses configured channel links and exposes only the Clerk publishable key', async (t) => {
   const original = process.env
   process.env = {

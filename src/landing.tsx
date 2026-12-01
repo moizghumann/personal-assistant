@@ -1,12 +1,10 @@
 import type { Context } from 'hono'
 import { raw } from 'hono/html'
 import { onboardingChannels } from './onboarding.js'
+import { policyContact, PolicyFooter, siteStyles } from './policies.js'
 
 const styles = `
-  body { margin: 0; font: 1rem/1.55 system-ui, sans-serif; }
-  main { max-inline-size: 38rem; margin-inline: auto; padding: clamp(1.25rem, 6vw, 4rem) 1.25rem; }
-  h1, h2 { line-height: 1.2; }
-  section { margin-block-start: 2rem; }
+  ${siteStyles}
   button { font: inherit; padding: .5rem .75rem; min-block-size: 44px; }
   fieldset { padding: 0; border: 0; margin: 0 0 1rem; min-inline-size: 0; }
   fieldset label, #chat-link { display: flex; align-items: center; gap: .5rem; min-block-size: 44px; }
@@ -243,18 +241,19 @@ export function renderLanding(c: Context) {
   const clerkReady = issuer?.protocol === 'https:' && issuer.origin === CLERK_ISSUER_URL &&
     /^pk_(test|live)_[a-zA-Z0-9+/=$-]+$/.test(CLERK_PUBLISHABLE_KEY ?? '')
   const { telegram: telegramUrl, linq: imessageUrl, sendFirst } = onboardingChannels()
+  const brand = policyContact()?.seller
 
   return c.html(<>{raw('<!doctype html>')}
     <html lang="en">
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <title>Personal Assistant</title>
+        <title>{brand ?? 'Personal Assistant'}</title>
         <style>{raw(styles)}</style>
       </head>
       <body>
         <main>
-          <h1>Your personal assistant in your messages</h1>
+          <h1>{brand ? `${brand}, your personal assistant` : 'Your personal assistant in your messages'}</h1>
           <p>Ask questions, look things up, and get help with files over iMessage or Telegram.</p>
           <section aria-labelledby="pro-heading">
             <h2 id="pro-heading">Personal Assistant Pro</h2>
@@ -299,6 +298,7 @@ export function renderLanding(c: Context) {
             <button type="button" id="check-connection" hidden>Check connection</button>
           </section>
           <section><button id="sign-out" type="button" hidden>Sign out</button></section>
+          <PolicyFooter />
         </main>
         {billingReady && clerkReady && <>
           <script crossorigin="anonymous" src={`${issuer.origin}/npm/@clerk/ui@1/dist/ui.browser.js`}></script>

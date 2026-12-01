@@ -5,12 +5,16 @@ import { renderLanding } from './landing.js'
 import { receiveLinqWebhook } from './linq.js'
 import { beginOnboarding } from './onboarding.js'
 import { createPaddleCheckout, getPaddleStatus, receivePaddleWebhook, renderPaddlePayment } from './paddle-billing.js'
+import { renderPolicy } from './policies.js'
 import { receiveTelegramWebhook } from './telegram.js'
 
 const app = new Hono()
 if (process.env.SENTRY_DSN) app.use(honoMiddleware(app))
 
 app.get('/', renderLanding)
+app.get('/terms', c => renderPolicy(c, 'terms'))
+app.get('/privacy', c => renderPolicy(c, 'privacy'))
+app.get('/refunds', c => renderPolicy(c, 'refunds'))
 
 app.post('/telegram/webhook', receiveTelegramWebhook)
 app.post('/linq/webhook', bodyLimit({ maxSize: 256 * 1024 }), receiveLinqWebhook)
