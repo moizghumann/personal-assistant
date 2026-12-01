@@ -88,7 +88,7 @@ test('Neon receives a desktop screenshot as an image tool result', async (t) => 
   assert.equal(step, 2)
 })
 
-test('Hono gates private Telegram updates before invoking the Worker', async (t) => {
+test('Hono links Telegram first and forwards only users with Pro access', async (t) => {
   Object.assign(process.env, {
     TELEGRAM_WEBHOOK_SECRET: 'test-secret',
     TELEGRAM_BOT_TOKEN: 'fake-bot-token',
@@ -96,16 +96,30 @@ test('Hono gates private Telegram updates before invoking the Worker', async (t)
     AGENT_WORKER_URL: 'https://worker.test',
     AGENT_WORKER_TOKEN: 'worker-token',
     CLERK_ISSUER_URL: 'https://clerk.test',
+    CLERK_SECRET_KEY: 'billing-secret',
     CLERK_OAUTH_CLIENT_ID: 'client',
     CLERK_OAUTH_CLIENT_SECRET: 'secret',
   })
   let clerkUserId = 'user_linked'
+  let billingStatus = 200
+  let plan = { status: 'active', plan: { slug: 'pro' }, period_end: null as number | null }
+  const subscriptionUrl = 'https://api.clerk.com/v1/users/user_linked/billing/subscription'
+  const portalConfigUrl = 'https://clerk.test/v1/environment'
+  const sendUrl = 'https://api.telegram.org/botfake-bot-token/sendMessage'
   const fetchMock = t.mock.method(globalThis, 'fetch', async (destination: string | URL, init: RequestInit) => {
     const url = String(destination)
     if (url === 'https://api.test/sql') {
       const query = JSON.parse(String(init.body))
       assert.deepEqual(query.params.slice(0, 2), ['telegram', '42'])
       return Response.json({ rows: clerkUserId ? [[clerkUserId]] : [], fields: [{ name: 'clerk_user_id', dataTypeID: 25 }] })
+    }
+    if (url === subscriptionUrl) {
+      assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer billing-secret')
+      return Response.json({ subscription_items: [plan] }, { status: billingStatus })
+    }
+    if (url === portalConfigUrl) {
+      assert.equal(new Headers(init.headers).has('Authorization'), false)
+      return Response.json({ display_config: { user_profile_url: 'https://accounts.clerk.test/user' } })
     }
     if (url === 'https://clerk.test/.well-known/openid-configuration') {
       return Response.json({
@@ -122,11 +136,16 @@ test('Hono gates private Telegram updates before invoking the Worker', async (t)
         expires_in: 600, interval: 5,
       })
     }
-    if (url === 'https://api.telegram.org/botfake-bot-token/sendMessage') {
+    if (url === sendUrl) {
       const body = JSON.parse(String(init.body))
-      assert.match(body.text, /Connect your account/)
-      assert.match(body.text, /ABCD-EFGH/)
-      assert.doesNotMatch(body.text, /private-code/)
+      if (clerkUserId) {
+        assert.match(body.text, /Upgrade to Pro/)
+        assert.match(body.text, /https:\/\/accounts\.clerk\.test\/user\/billing$/)
+      } else {
+        assert.match(body.text, /Connect your account/)
+        assert.match(body.text, /ABCD-EFGH/)
+        assert.doesNotMatch(body.text, /private-code/)
+      }
       return Response.json({ ok: true, result: { message_id: 8 } })
     }
 
@@ -163,8 +182,30 @@ test('Hono gates private Telegram updates before invoking the Worker', async (t)
 
   assert.equal((await post({ update_id: 6, message })).status, 204)
   assert.deepEqual(fetchMock.mock.calls.map((call) => String(call.arguments[0])), [
-    'https://api.test/sql', 'https://worker.test/telegram',
+    'https://api.test/sql', subscriptionUrl, 'https://worker.test/telegram',
   ])
+
+  const destinations = () => fetchMock.mock.calls.map((call) => String(call.arguments[0]))
+  plan = { status: 'canceled', plan: { slug: 'pro' }, period_end: Date.now() + 60_000 }
+  fetchMock.mock.resetCalls()
+  assert.equal((await post({ update_id: 8, message })).status, 204)
+  assert.deepEqual(destinations(), ['https://api.test/sql', subscriptionUrl, 'https://worker.test/telegram'])
+
+  for (const blocked of [
+    { status: 'active', plan: { slug: 'free_user' }, period_end: null },
+    { status: 'past_due', plan: { slug: 'pro' }, period_end: null },
+    { status: 'canceled', plan: { slug: 'pro' }, period_end: Date.now() - 60_000 },
+  ]) {
+    plan = blocked
+    fetchMock.mock.resetCalls()
+    assert.equal((await post({ update_id: 9, message })).status, 204)
+    assert.deepEqual(destinations(), ['https://api.test/sql', subscriptionUrl, portalConfigUrl, sendUrl])
+  }
+
+  billingStatus = 503
+  fetchMock.mock.resetCalls()
+  assert.equal((await post({ update_id: 10, message })).status, 503)
+  assert.deepEqual(destinations(), ['https://api.test/sql', subscriptionUrl])
 
   clerkUserId = ''
   fetchMock.mock.resetCalls()

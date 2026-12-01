@@ -1,5 +1,6 @@
 import type { Context } from 'hono'
 import { timingSafeEqual } from 'hono/utils/buffer'
+import { clerkBillingUrl, hasClerkPro } from './clerk-billing.js'
 import { requestClerkDeviceCode } from './clerk-device.js'
 import { createDb, findTelegramClerkUser } from './db.js'
 import { parsePrivateTelegramUpdate, sendTelegramReply } from './telegram-api.js'
@@ -32,6 +33,11 @@ export async function receiveTelegramWebhook(c: Context) {
   try {
     const clerkUserId = await findTelegramClerkUser(createDb(DATABASE_URL), telegramUserId)
     if (clerkUserId) {
+      if (!await hasClerkPro(clerkUserId, process.env.CLERK_SECRET_KEY)) {
+        const url = await clerkBillingUrl(process.env.CLERK_ISSUER_URL)
+        await sendTelegramReply(TELEGRAM_BOT_TOKEN, message, 'Upgrade to Pro to use the assistant.\n\n' + url)
+        return c.body(null, 204)
+      }
       const response = await handoff('/telegram', { ...message, clerkUserId })
       return response.status === 202 ? c.body(null, 204) : c.text('Telegram agent is unavailable', 503)
     }
