@@ -1,15 +1,14 @@
 # Personal Assistant
 
-A Telegram assistant built around a practical delivery problem: how do you accept updates quickly, keep replies in order, and handle a send whose outcome is uncertain?
+A personal assistant for Telegram and iMessage. Linq provides the iMessage channel.
 
-The repository contains two independent entry points. The Cloudflare Worker handles background replies. The Hono server, configured for Railway, offers a simpler synchronous webhook path.
+Railway runs the Hono webhooks. Cloudflare runs account-link and reply Workflows, with a Durable Object for each conversation.
 
 ## How replies move through the Worker
 
-1. [Worker](src/worker/agent-worker.ts) verifies the Telegram webhook, parses the update, and hands it to the conversation’s Durable Object. It returns HTTP 202 after acceptance.
-2. [Conversation agent](src/worker/telegram-chat.ts) records the handoff and uses the Telegram update ID for the workflow ID. Each reply can wait for the previous workflow in the same conversation.
-3. [Reply workflow](src/worker/workflows/telegram-reply.ts) separates generation and delivery. Generation goes through the Vercel AI SDK and Neon AI Gateway. The workflow retries gateway rate limits and waits when Telegram returns a retry interval.
-4. [Delivery](src/worker/telegram-chat.ts) records the returned Telegram message ID. If an earlier send was left unacknowledged, delivery is treated as unknown and the agent avoids resending automatically. This trades a possible missed reply for a lower risk of duplicates.
+1. [Hono](src/app.ts) verifies each provider’s webhook. The [shared handler](src/channel-webhook.ts) looks up the sender in Neon, starts Clerk linking for new users, and forwards messages from linked Pro users.
+2. The [Worker](src/worker/agent-worker.ts) authenticates the handoff. The [conversation agent](src/worker/telegram-chat.ts) deduplicates updates and orders replies within each conversation. History is scoped to the channel and Clerk user.
+3. The [reply workflow](src/worker/workflows/telegram-reply.ts) generates the answer through the AI SDK and Neon AI Gateway. The [delivery adapter](src/channel-delivery.ts) sends the answer through the provider that received the message.
 
 The Worker also has [attachment tooling](src/worker/telegram-computer.ts) for working with files in a Daytona sandbox.
 
@@ -23,8 +22,16 @@ npm test
 npm run dev
 ```
 
-The Hono server starts at `http://localhost:3000`. To exercise its Telegram path, set `TELEGRAM_WEBHOOK_SECRET`, `TELEGRAM_BOT_TOKEN`, `NEON_AI_GATEWAY_BASE_URL`, and `NEON_AI_GATEWAY_TOKEN` in `src/.env`.
+The Hono server starts at `http://localhost:3000`. Configure the provider credentials, `DATABASE_URL`, `AGENT_WORKER_URL`, `AGENT_WORKER_TOKEN`, and Clerk settings in the Railway service or local Hono environment.
 
 For the Worker, put local secrets in `src/worker/.dev.vars` and run `npm run dev:worker`. See [the Wrangler configuration](src/worker/wrangler.jsonc) for bindings and secret names. Use separate secrets for development and deployment.
 
 `npm run build` checks the Hono code. `npm run build:worker` generates binding types and checks the Worker. `npm test` covers routing and the mocked Hono webhook.
+
+## Connect an iMessage line
+
+1. Apply the schema with `npm run db:push` against the intended Neon database. The new platform value is `linq`.
+2. Set `LINQ_API_V3_API_KEY` on Railway and the Cloudflare Worker. Deploy the Worker with the Linq Workflow bindings, then deploy Hono.
+3. Register a Linq `message.received` webhook at `https://<railway-domain>/linq/webhook?version=2026-02-03` and set its signing secret as `LINQ_WEBHOOK_SECRET` on Railway. Use a private iMessage to the Linq line to complete Clerk linking and test a reply.
+
+The Linq route accepts direct inbound iMessages and processes one attachment per turn. Group messages, SMS/RCS, and outbound events are ignored.

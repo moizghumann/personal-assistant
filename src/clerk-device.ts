@@ -1,5 +1,6 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { z } from 'zod'
+import { linqTargetSchema } from './channel-message.js'
 import { isClerkUserId } from './telegram-api.js'
 
 type ClerkDeviceEnv = {
@@ -26,18 +27,33 @@ const challengeSchema = z.object({
   interval: z.number().int().positive(),
 })
 
-export const deviceLinkSchema = z.object({
-  updateId: z.number().int().nonnegative(),
-  chatId: z.number().int().positive(),
-  messageId: z.number().int().positive(),
-  threadId: z.number().int().positive().optional(),
+const deviceCodeSchema = z.object({
   deviceCode: challengeSchema.shape.device_code,
   nonce: z.uuid(),
   expiresAt: z.number().int().positive(),
   interval: challengeSchema.shape.interval,
 })
+export const deviceLinkSchema = z.union([
+  deviceCodeSchema.extend({
+    channel: z.literal('telegram').optional(),
+    updateId: z.number().int().nonnegative(),
+    chatId: z.number().int().positive(),
+    messageId: z.number().int().positive(),
+    threadId: z.number().int().positive().optional(),
+  }),
+  linqTargetSchema.extend({
+    ...deviceCodeSchema.shape,
+    userCode: challengeSchema.shape.user_code,
+    verificationUrl: z.url({ protocol: /^https$/ }),
+  }),
+])
 
 export type DeviceLink = z.infer<typeof deviceLinkSchema>
+
+export function clerkLinkMessage(verificationUrl: string, userCode: string) {
+  return 'Connect your account\n\nOpen ' + verificationUrl + ', enter code ' + userCode +
+    ', and sign in with Google to approve. Use this code only to connect your own account.'
+}
 
 export async function discoverClerkDeviceEndpoints(CLERK_ISSUER_URL: string) {
   const issuer = new URL(CLERK_ISSUER_URL)

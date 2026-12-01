@@ -31,8 +31,7 @@ function imageOutput({ output }: { output: ToolOutput }) {
   }
 }
 
-async function downloadAttachment(token: string, file: TelegramAttachment) {
-  if ((file.size ?? 0) > maxInputBytes) throw new Error('This attachment exceeds the 10 MiB limit.')
+export async function fetchTelegramAttachment(token: string, file: TelegramAttachment) {
   const api = `https://api.telegram.org/bot${token}/getFile`
   const response = await fetch(api, {
     method: 'POST',
@@ -47,11 +46,16 @@ async function downloadAttachment(token: string, file: TelegramAttachment) {
       !path.split('/').every((part) => /^[\w.-]+$/.test(part) && part !== '.' && part !== '..')) {
     throw new Error('Telegram file could not be located.')
   }
-  const download = await fetch(`https://api.telegram.org/file/bot${token}/${path}`, {
+  return fetch(`https://api.telegram.org/file/bot${token}/${path}`, {
     redirect: 'manual',
     signal: AbortSignal.timeout(15_000),
   })
-  if (!download.ok || !download.body) throw new Error('Telegram file could not be downloaded.')
+}
+
+async function readAttachmentBytes(file: TelegramAttachment, fetchAttachment: (file: TelegramAttachment) => Promise<Response>) {
+  if ((file.size ?? 0) > maxInputBytes) throw new Error('This attachment exceeds the 10 MiB limit.')
+  const download = await fetchAttachment(file)
+  if (!download.ok || !download.body) throw new Error('Attachment could not be downloaded.')
   const chunks: Uint8Array[] = []
   let size = 0
   const reader = download.body.getReader()
@@ -74,7 +78,7 @@ async function run(sandbox: Sandbox, command: string, timeout = 15) {
   return result
 }
 
-export function telegramComputer(apiKey: string, botToken: string, attachment?: TelegramAttachment, clerkUserId?: string) {
+export function telegramComputer(apiKey: string, fetchAttachment: (file: TelegramAttachment) => Promise<Response>, attachment?: TelegramAttachment, clerkUserId?: string) {
   const daytona = new Daytona({ apiKey })
   const extension = attachment?.mimeType === 'application/pdf'
     ? '.pdf'
@@ -100,7 +104,7 @@ export function telegramComputer(apiKey: string, botToken: string, attachment?: 
     await created.fs.createFolder(outbox, '755')
     return created
   })()
-  const getBytes = () => bytes ??= attachment ? downloadAttachment(botToken, attachment) : Promise.reject(new Error('No attachment.'))
+  const getBytes = () => bytes ??= attachment ? readAttachmentBytes(attachment, fetchAttachment) : Promise.reject(new Error('No attachment.'))
   const mount = () => mounted ??= (async () => {
     const sandbox = await getSandbox()
     await sandbox.fs.uploadFile(await getBytes(), input, 15)

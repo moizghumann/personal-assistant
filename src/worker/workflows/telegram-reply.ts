@@ -3,19 +3,20 @@ import type { WorkflowEvent, WorkflowStep } from 'cloudflare:workers'
 import { NonRetryableError } from 'cloudflare:workflows'
 import { getAgentByName } from 'agents'
 import { neonRateLimit, telegramGenerationFailure } from '../../ai.js'
-import { isTelegramReply, sendTelegramTyping, telegramConversation } from '../../telegram-api.js'
-import type { ScopedTelegramReply } from '../../telegram-api.js'
-import type { TelegramWorkflowInput } from '../telegram-chat.js'
+import { channelConversation, isChannelMessage } from '../../channel-message.js'
+import type { ChannelMessage, ChannelWorkflowInput } from '../../channel-message.js'
+import { sendChannelTyping } from '../../channel-delivery.js'
 
-export class TelegramReplyWorkflow extends WorkflowEntrypoint<Env, TelegramWorkflowInput> {
-  async run(event: WorkflowEvent<TelegramWorkflowInput>, step: WorkflowStep) {
+export class TelegramReplyWorkflow extends WorkflowEntrypoint<Env, ChannelWorkflowInput> {
+  async run(event: WorkflowEvent<ChannelWorkflowInput>, step: WorkflowStep) {
     const message = event.payload
-    if (!isTelegramReply(message)) throw new Error('Invalid Telegram reply payload')
+    if (!isChannelMessage(message)) throw new Error('Invalid channel reply payload')
 
     const previousId = message.previousWorkflowId
     if (previousId) {
       await step.do('wait-for-previous-reply', { timeout: '30 seconds', retries: { limit: 1_000, delay: '5 seconds' } }, async () => {
-        const previous = await this.env.TELEGRAM_REPLY.get(previousId)
+        const binding = message.channel === 'linq' ? this.env.LINQ_REPLY : this.env.TELEGRAM_REPLY
+        const previous = await binding.get(previousId)
         const { status } = await previous.status()
         if (['complete', 'errored', 'terminated'].includes(status)) return
 
@@ -23,25 +24,24 @@ export class TelegramReplyWorkflow extends WorkflowEntrypoint<Env, TelegramWorkf
         for (;;) {
           const { done } = await events.next()
           if (['complete', 'errored', 'terminated'].includes((await previous.status()).status)) return
-          if (done) throw new Error('Previous Telegram reply is still in progress')
+          if (done) throw new Error('Previous channel reply is still in progress')
         }
       })
     }
 
-    const name = telegramConversation(message)
+    const name = channelConversation(message)
     try {
       let reply: string
       try {
         reply = await step.do('generate-reply', { timeout: '3 minutes', retries: { limit: 2, delay: '2 seconds', backoff: 'exponential' } }, async () => {
-          const token = this.env.TELEGRAM_BOT_TOKEN
-          let typing = sendTelegramTyping(token, message)
-          const refresh = setInterval(() => { typing = sendTelegramTyping(token, message) }, 4_000)
+          let typing = sendChannelTyping(this.env, message)
+          const refresh = setInterval(() => { typing = sendChannelTyping(this.env, message) }, 4_000)
           try {
             const agent = await getAgentByName(this.env.TELEGRAM_CHAT, name)
             return await agent.replyToUpdate(message)
           } catch (error) {
             if (error instanceof Error && error.message === neonRateLimit) throw error
-            throw new NonRetryableError(error instanceof Error ? error.message : 'Telegram generation failed')
+            throw new NonRetryableError(error instanceof Error ? error.message : 'Assistant generation failed')
           } finally {
             clearInterval(refresh)
             await typing
@@ -62,14 +62,14 @@ export class TelegramReplyWorkflow extends WorkflowEntrypoint<Env, TelegramWorkf
     }
   }
 
-  private async deliver(step: WorkflowStep, name: string, message: ScopedTelegramReply, text: string) {
+  private async deliver(step: WorkflowStep, name: string, message: ChannelMessage, text: string) {
     for (let attempt = 1; ; attempt++) {
       const stepName = attempt === 1 ? name : `${name}-${attempt}`
       const delivery = await step.do(stepName, { retries: { limit: 0, delay: '1 second' } }, async () => {
-        const agent = await getAgentByName(this.env.TELEGRAM_CHAT, telegramConversation(message))
+        const agent = await getAgentByName(this.env.TELEGRAM_CHAT, channelConversation(message))
         using result = await agent.deliverUpdate(message, text, name === 'send-reply')
         if ('messageId' in result) return { messageId: result.messageId }
-        if (attempt === 3) throw new Error('Telegram still rate limited after three attempts')
+        if (attempt === 3) throw new Error('Channel still rate limited after three attempts')
         return { retryAfter: result.retryAfter }
       })
       if ('messageId' in delivery) return delivery.messageId
@@ -77,3 +77,5 @@ export class TelegramReplyWorkflow extends WorkflowEntrypoint<Env, TelegramWorkf
     }
   }
 }
+
+export class LinqReplyWorkflow extends TelegramReplyWorkflow {}

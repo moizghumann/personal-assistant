@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { exportJWK, generateKeyPair, SignJWT } from 'jose'
 import { discoverClerkDeviceEndpoints, pollClerkDeviceCode } from '../src/clerk-device.js'
-import { createDb, linkTelegramClerkUser } from '../src/db.js'
+import { createDb, linkChannelClerkUser } from '../src/db.js'
 import { telegramConversation } from '../src/telegram-api.js'
 
 test('Device polling accepts a signed Clerk identity bound to this client and challenge', async (t) => {
@@ -81,8 +81,8 @@ test('Telegram linking is idempotent and an existing link cannot be reassigned',
   })
 
   const db = createDb('postgresql://user:password@db.test/db')
-  assert.equal(await linkTelegramClerkUser(db, '42', 'user_alice'), true)
-  assert.equal(await linkTelegramClerkUser(db, '42', 'user_alice'), true)
-  assert.equal(await linkTelegramClerkUser(db, '42', 'user_bob'), false)
+  assert.equal(await linkChannelClerkUser(db, 'telegram', '42', 'user_alice'), true)
+  assert.equal(await linkChannelClerkUser(db, 'telegram', '42', 'user_alice'), true)
+  assert.equal(await linkChannelClerkUser(db, 'telegram', '42', 'user_bob'), false)
   assert.equal(owner, 'user_alice')
 })
