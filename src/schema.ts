@@ -10,6 +10,6 @@ export const channelIdentifiers = pgTable('channel_identifiers', {
   clerkUserId: text('clerk_user_id').notNull(),
   linkedAt: timestamp('linked_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
-  check('channel_identifiers_platform_check', sql`${table.platform} in ('telegram', 'linq')`),
+  check('channel_identifiers_allowed_platform_check', sql`${table.platform} in ('telegram', 'linq')`),
   uniqueIndex('channel_identifiers_platform_external_user_idx').on(table.platform, table.externalUserId),
 ])
