@@ -12,6 +12,7 @@ const app = new Hono()
 if (process.env.SENTRY_DSN) app.use(honoMiddleware(app))
 
 app.get('/', renderLanding)
+app.get('/pricing', renderLanding)
 app.get('/terms', c => renderPolicy(c, 'terms'))
 app.get('/privacy', c => renderPolicy(c, 'privacy'))
 app.get('/refunds', c => renderPolicy(c, 'refunds'))
