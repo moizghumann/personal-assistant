@@ -1,6 +1,7 @@
 import type { Context } from 'hono'
 import { receiveChannelMessage } from './channel-webhook.js'
 import { linqClient, parseLinqUpdate } from './linq-api.js'
+import { receiveOnboarding } from './onboarding.js'
 
 export async function receiveLinqWebhook(c: Context) {
   const { LINQ_WEBHOOK_SECRET, LINQ_API_V3_API_KEY } = process.env
@@ -19,5 +20,7 @@ export async function receiveLinqWebhook(c: Context) {
   const message = parseLinqUpdate(event)
   if (typeof message === 'string') return c.text(message, 400)
   if (!message) return c.body(null, 204)
-  return receiveChannelMessage(c, message.externalUserId, message)
+  const { senderPhone, ...target } = message
+  return await receiveOnboarding(c, target.externalUserId, target, senderPhone) ??
+    receiveChannelMessage(c, target.externalUserId, target)
 }

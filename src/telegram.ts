@@ -1,6 +1,7 @@
 import type { Context } from 'hono'
 import { timingSafeEqual } from 'hono/utils/buffer'
 import { receiveChannelMessage } from './channel-webhook.js'
+import { receiveOnboarding } from './onboarding.js'
 import { parsePrivateTelegramUpdate } from './telegram-api.js'
 
 export async function receiveTelegramWebhook(c: Context) {
@@ -14,5 +15,5 @@ export async function receiveTelegramWebhook(c: Context) {
   if (typeof update === 'string') return c.text(update, 400)
   if (!update) return c.body(null, 204)
   const { telegramUserId, ...message } = update
-  return receiveChannelMessage(c, telegramUserId, message)
+  return await receiveOnboarding(c, telegramUserId, message) ?? receiveChannelMessage(c, telegramUserId, message)
 }

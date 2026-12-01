@@ -14,7 +14,7 @@ const messageEventSchema = z.object({
   direction: z.enum(['inbound', 'outbound']),
   service: z.enum(['iMessage', 'SMS', 'RCS']),
   id: linqId,
-  sender_handle: z.object({ id: linqId, is_me: z.boolean().nullish() }),
+  sender_handle: z.object({ id: linqId, handle: z.string().optional(), is_me: z.boolean().nullish() }),
   reconciled_at: z.string().nullish(),
   parts: z.array(z.object({ type: z.string() }).passthrough()),
 })
@@ -49,6 +49,7 @@ export function parseLinqUpdate(event: unknown) {
   if (!text && !attachment?.success) return null
   return {
     channel: 'linq' as const, updateId: data.id, chatId: data.chat.id, externalUserId: data.sender_handle.id,
+    senderPhone: data.sender_handle.handle,
     text: text.slice(0, 20_000).toWellFormed() || 'I uploaded a file.',
     ...(attachment?.success && { attachment: attachment.data }),
   }

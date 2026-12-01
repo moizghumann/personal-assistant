@@ -39,6 +39,40 @@ function deliverEvent(payload: object, tamper = false) {
   })
 }
 
+test('Linq onboarding verifies the signed sender phone and replies before agent handoff', async (t) => {
+  const original = process.env
+  process.env = {
+    ...original, LINQ_API_V3_API_KEY: 'linq-test', LINQ_WEBHOOK_SECRET: 'whsec_' + signingKey.toString('base64'),
+    DATABASE_URL: 'postgresql://user:password@db.test/db', PADDLE_PRICE_ID: 'pri_test',
+    PADDLE_NOTIFICATION_WEBHOOK_SECRET: 'onboarding-proof-secret',
+  }
+  t.after(() => { process.env = original })
+  const code = '32aad939-5165-4abf-9b77-ba1949b21954'
+  const phone = '+14155550101'
+  const proof = createHmac('sha256', 'onboarding-proof-secret').update('assistant:onboarding:' + phone).digest('hex')
+  const calls = t.mock.method(globalThis, 'fetch', async (destination: string | URL, init: RequestInit) => {
+    if (String(destination) === 'https://api.test/sql') {
+      const { query, params } = JSON.parse(String(init.body))
+      assert.match(query, /with claim as/)
+      assert.deepEqual(params, ['msg-123', code, 'linq', proof, 'msg-123', 'linq', 'handle-123'])
+      return Response.json({ rows: [['1']], fields: [{ name: '?column?', dataTypeID: 23 }] })
+    }
+    assert.equal(String(destination), 'https://api.linqapp.com/api/partner/v3/chats/chat-123/messages')
+    const { message } = JSON.parse(String(init.body))
+    assert.match(message.parts[0].value, /Your account is connected/)
+    assert.equal(message.idempotency_key, 'assistant-msg-123-onboarding')
+    return Response.json({ message: { id: 'first-reply' } })
+  })
+  const onboarding = { ...event, data: { ...event.data,
+    sender_handle: { ...event.data.sender_handle, handle: phone },
+    parts: [{ type: 'text', value: 'connect_' + code }],
+  } }
+  assert.equal((await deliverEvent(onboarding, true)).status, 401)
+  assert.equal(calls.mock.callCount(), 0)
+  assert.equal((await deliverEvent(onboarding)).status, 204)
+  assert.equal(calls.mock.callCount(), 2)
+})
+
 test('Signed Linq iMessages use Clerk linking and the Pro gate before agent handoff', async (t) => {
   Object.assign(process.env, {
     LINQ_API_V3_API_KEY: 'linq-test',

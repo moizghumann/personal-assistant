@@ -55,3 +55,35 @@ Keep log messages stable and pass searchable metadata as attributes. Log milesto
 3. Register a Linq `message.received` webhook at `https://<railway-domain>/linq/webhook?version=2026-02-03` and set its signing secret as `LINQ_WEBHOOK_SECRET` on Railway. Use a private iMessage to the Linq line to complete Clerk linking and test a reply.
 
 The Linq route accepts direct inbound iMessages and processes one attachment per turn. Group messages, SMS/RCS, and outbound events are ignored.
+
+## Paddle payments
+
+Start in the [Paddle sandbox](https://sandbox-login.paddle.com/signup). Create a Pro SaaS product with one recurring **USD $20 monthly** price and no trial. Apply the schema to the sandbox Neon branch with `npm run db:push` using `DATABASE_URL_UNPOOLED`.
+
+Set the following on the Hono service only.
+
+| Variable | Value |
+| --- | --- |
+| `PADDLE_ENV` | `sandbox` for testing or `production` for live |
+| `PADDLE_API_KEY` | Server key with transaction write access |
+| `PADDLE_PRICE_ID` | Pro price ID from the corresponding catalog. Setting it switches the Hono Pro gate to Paddle. |
+| `PADDLE_CLIENT_TOKEN` | Client-side Paddle.js token from the same environment |
+| `PADDLE_CHECKOUT_ORIGIN` | Exact origin hosting the Paddle payment page, with no trailing slash |
+| `APP_ORIGIN` | Optional landing page origin when it differs from the payment page origin, such as a localhost preview with a Paddle sandbox tunnel |
+| `PADDLE_NOTIFICATION_WEBHOOK_SECRET` | Signing secret for this app's notification destination |
+
+Set Paddle's default payment link to `<PADDLE_CHECKOUT_ORIGIN>/billing/pay`. Register `POST /paddle/webhook` for `subscription.created`, `subscription.updated`, `subscription.activated`, `subscription.past_due`, `subscription.canceled`, `subscription.paused`, `subscription.resumed`, and `subscription.trialing`. Use the destination's secret from the same Paddle environment.
+
+The landing page can call `POST /billing/checkout` with the signed-in customer's Clerk session token in the Authorization header, then navigate to the returned `checkoutUrl`. Only a verified subscription event can grant access. Active subscribers keep access through scheduled cancellation and during Paddle's payment recovery for past-due renewals. The gate removes access when the subscription is canceled or paused. Configure both channels to reach the signed Hono webhooks and disable the direct Cloudflare Telegram webhook before accepting live payments.
+
+Verify a sandbox checkout, subscription activation, and cancellation before configuring production. Use a separate Paddle catalog and notification destination for live payments, and have Paddle approve the product site and checkout domain first.
+
+## Landing page and onboarding
+
+The Hono root page starts the setup flow. Users sign in with Clerk, subscribe to Pro, return to check their subscription, then open a chat and link it using the same Google account.
+
+Set `CLERK_PUBLISHABLE_KEY` for the same instance as `CLERK_ISSUER_URL`. The landing page uses `APP_ORIGIN` when set and `PADDLE_CHECKOUT_ORIGIN` otherwise. Configure `TELEGRAM_BOT_USERNAME` for the Telegram Start link and `LINQ_ONBOARDING_NUMBER` in international format as the fallback iMessage line. The page shows the configured channels after the signed Paddle subscription webhook grants Pro.
+
+Onboarding runs in Hono on Railway. Telegram and Linq webhooks must reach that service so it can consume setup codes and write the existing Clerk channel links in Neon. Telegram users tap Start. iMessage users enter their own phone number and send the setup code from that number. Hono stores a keyed proof of the number, and setup codes expire after 15 minutes. Apply the schema with `npm run db:push` using the target Neon branch's direct connection before deploying Hono.
+
+On a paid dedicated Linq line that supports outbound-first messaging, set `LINQ_ONBOARDING_SEND_FIRST=true` on Railway to let the user request a welcome iMessage and reply with their setup code. Shared and sandbox lines use the default inbound-first flow. Both flows send a welcome reply when the channel is connected. Existing Cloudflare agent handoffs run after linking as usual.

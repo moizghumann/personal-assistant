@@ -2,7 +2,7 @@ import type { Context } from 'hono'
 import { captureException, logger } from '@sentry/node'
 import { clerkBillingUrl, hasClerkPro } from './clerk-billing.js'
 import { clerkLinkMessage, requestClerkDeviceCode } from './clerk-device.js'
-import { createDb, findChannelClerkUser } from './db.js'
+import { createDb, findChannelClerkUser, hasPaddlePro } from './db.js'
 import { channelCredential, sendChannelReply } from './channel-delivery.js'
 import { channelRunId } from './channel-message.js'
 import type { ChannelTarget } from './channel-message.js'
@@ -31,13 +31,17 @@ export async function receiveChannelMessage(
 
   let stage = 'account_lookup'
   try {
-    const clerkUserId = await findChannelClerkUser(createDb(DATABASE_URL), channel, externalUserId)
+    const db = createDb(DATABASE_URL)
+    const clerkUserId = await findChannelClerkUser(db, channel, externalUserId)
     if (clerkUserId) {
       stage = 'billing_check'
-      if (!await hasClerkPro(clerkUserId, CLERK_SECRET_KEY)) {
+      const paddleEnabled = Boolean(process.env.PADDLE_PRICE_ID)
+      const hasPro = paddleEnabled ? await hasPaddlePro(db, clerkUserId) : await hasClerkPro(clerkUserId, CLERK_SECRET_KEY)
+      if (!hasPro) {
         stage = 'send_upgrade'
-        const url = await clerkBillingUrl(CLERK_ISSUER_URL)
-        await sendChannelReply(process.env, message, 'Upgrade to Pro to use the assistant.\n\n' + url, 'upgrade')
+        const reply = paddleEnabled ? 'This account needs an active Pro subscription to use the assistant.' :
+          'Upgrade to Pro to use the assistant.\n\n' + await clerkBillingUrl(CLERK_ISSUER_URL)
+        await sendChannelReply(process.env, message, reply, 'upgrade')
         logger.info('Channel upgrade prompted', metadata)
         return c.body(null, 204)
       }

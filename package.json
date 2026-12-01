@@ -20,6 +20,7 @@
     "@neon/config": "^1.14.6",
     "@neon/env": "^2.1.9",
     "@neondatabase/serverless": "^1.2.1",
+    "@paddle/paddle-node-sdk": "^3.13.0",
     "@sentry/cloudflare": "^11.21.0",
     "@sentry/hono": "^11.21.0",
     "@sentry/node": "^11.21.0",
