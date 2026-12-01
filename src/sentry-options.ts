@@ -30,6 +30,15 @@ export const sentryOptions = {
     }
     return event
   },
+  beforeSendLog(log) {
+    log.message = scrubTelegramToken(log.message)
+    if (log.attributes) {
+      for (const [key, value] of Object.entries(log.attributes)) {
+        if (typeof value === 'string') log.attributes[key] = scrubTelegramToken(value)
+      }
+    }
+    return log
+  },
   beforeSendSpan(span) {
     span.name = scrubTelegramToken(span.name)
     // Provider errors may echo input. The span still records failure status.

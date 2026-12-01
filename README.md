@@ -32,9 +32,21 @@ For the Worker, put local secrets in `src/worker/.dev.vars` and run `npm run dev
 
 Set `SENTRY_DSN` from the `personal-assistant` Sentry project in Railway and `src/.env`. Set `SENTRY_DSN` from `personal-assistant-worker` as a Worker secret and in `src/worker/.dev.vars`. For local Worker traces, run `npm run dev:worker -- --env dev`.
 
+Set `SENTRY_AGENT_DSN` in the Worker and in `src/worker/.dev.vars` to the DSN for `personal-assistant`. In Sentry, open **Explore → Agents → Conversations** and select `personal-assistant`. The Cloudflare Agents SDK assigns a persistent opaque ID to each chat, grouping model and tool spans across turns. Conversation content stays private. Upload the Worker source maps to both Sentry projects so agent and workflow errors can resolve to source.
+
 Sentry samples all bot traces and errors. Health checks are excluded from tracing. Railway releases use the Git commit SHA when deployed from GitHub. Cloudflare releases use the Worker version ID by default. Upload source maps for the exact Worker bundle during release so its stack traces point to TypeScript.
 
 Filter Sentry Logs by `channel` and `operation_id` to connect webhook, account linking, generation, and delivery events. The Worker traces individual AI SDK model and tool calls, with model and token usage where provided. Prompts, replies, and tool inputs and outputs are excluded.
+
+In **Explore → Logs**, use these queries on the Hono and Worker projects:
+
+| What to check | Query |
+| --- | --- |
+| Hono started | `"Webhook server started"` |
+| Follow one bot update across both services | `operation_id:"telegram-123456"` |
+| Find a message delivery retry | `severity:warn channel:linq stage:send-reply` |
+
+Keep log messages stable and pass searchable metadata as attributes. Log milestones at `info`, recoverable conditions at `warn`, and failures at `error`. Use operation IDs and status codes for diagnosis. Keep message text, credentials, account-link codes, and raw provider errors out of logs.
 
 ## Connect an iMessage line
 

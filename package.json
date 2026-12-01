@@ -21,6 +21,7 @@
     "@neon/env": "^2.1.9",
     "@neondatabase/serverless": "^1.2.1",
     "@sentry/cloudflare": "^11.21.0",
+    "@sentry/hono": "^11.21.0",
     "@sentry/node": "^11.21.0",
     "agents": "^0.34.0",
     "ai": "^7.0.181",

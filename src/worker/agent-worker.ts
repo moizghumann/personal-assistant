@@ -20,7 +20,11 @@ const monitor = (env: Env & { SENTRY_DSN?: string }) => ({
   integrations: [Sentry.vercelAIIntegration({ recordInputs: false, recordOutputs: false })],
 })
 
-export const TelegramChat = Sentry.instrumentAgentWithSentry(monitor, Chat)
+export const TelegramChat = Sentry.instrumentAgentWithSentry(
+  // The cached client keeps the isolate's first DSN, which can belong to the Worker project.
+  (env) => ({ ...monitor(env), dsn: env.SENTRY_AGENT_DSN, cacheClient: false }),
+  Chat,
+)
 export const TelegramReplyWorkflow = Sentry.instrumentWorkflowWithSentry(monitor, TelegramReply)
 export const TelegramLinkWorkflow = Sentry.instrumentWorkflowWithSentry(monitor, TelegramLink)
 export const LinqReplyWorkflow = Sentry.instrumentWorkflowWithSentry(monitor, LinqReply)
@@ -54,6 +58,7 @@ export default Sentry.withSentry(monitor, {
       if (linkPath) {
         const link = deviceLinkSchema.safeParse(message)
         if (!link.success || (link.data.channel ?? 'telegram') !== channel || link.data.expiresAt <= Date.now()) {
+          Sentry.logger.warn('Worker rejected internal handoff', { channel, stage: 'link_intake', status_code: 400 })
           return new Response('Invalid channel link payload', { status: 400 })
         }
         if (!env.DATABASE_URL || !env.CLERK_ISSUER_URL || !env.CLERK_OAUTH_CLIENT_ID || !env.CLERK_OAUTH_CLIENT_SECRET ||
@@ -73,6 +78,7 @@ export default Sentry.withSentry(monitor, {
       }
       if (!isChannelMessage(message) || (message.channel ?? 'telegram') !== channel ||
         (channel === 'telegram' && !isScopedTelegramReply(message))) {
+        Sentry.logger.warn('Worker rejected internal handoff', { channel, stage: 'reply_intake', status_code: 400 })
         return new Response('Invalid scoped channel reply payload', { status: 400 })
       }
       return startReply(env, message)
