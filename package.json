@@ -2,14 +2,14 @@
   "name": "personal-assistant",
   "type": "module",
   "scripts": {
-    "dev": "node --watch --env-file-if-exists=src/.env --import tsx src/index.ts",
+    "dev": "node --watch --env-file-if-exists=src/.env --import tsx --import ./src/instrument.ts src/index.ts",
     "dev:worker": "wrangler dev --config src/worker/wrangler.jsonc",
     "db:push": "node --env-file-if-exists=src/.env ./node_modules/drizzle-kit/bin.cjs push",
     "test": "node --import tsx --test 'test/**/*.test.ts'",
     "test:daytona": "node --env-file-if-exists=.env --env-file-if-exists=src/.env --env-file-if-exists=.env.local --import tsx scripts/daytona-smoke.ts",
     "build": "tsc --noEmit",
     "build:worker": "wrangler types --config src/worker/wrangler.jsonc src/worker/worker-configuration.d.ts && tsc -p src/worker/tsconfig.json",
-    "start": "node --import tsx src/index.ts"
+    "start": "node --import tsx --import ./src/instrument.ts src/index.ts"
   },
   "dependencies": {
     "@cloudflare/ai-chat": "^0.12.3",
@@ -20,6 +20,8 @@
     "@neon/config": "^1.14.6",
     "@neon/env": "^2.1.9",
     "@neondatabase/serverless": "^1.2.1",
+    "@sentry/cloudflare": "^11.21.0",
+    "@sentry/node": "^11.21.0",
     "agents": "^0.34.0",
     "ai": "^7.0.181",
     "drizzle-orm": "^0.45.4",

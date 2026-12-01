@@ -1,16 +1,32 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { getAgentByName } from 'agents'
+import * as Sentry from '@sentry/cloudflare'
 import { deviceLinkSchema } from '../clerk-device.js'
-import { channelConversation, isChannelMessage } from '../channel-message.js'
+import { channelConversation, channelRunId, isChannelMessage } from '../channel-message.js'
 import type { ChannelMessage } from '../channel-message.js'
 import { channelCredential } from '../channel-delivery.js'
 import { isScopedTelegramReply, parsePrivateTelegramUpdate } from '../telegram-api.js'
+import { sentryOptions } from '../sentry-options.js'
+import { TelegramChat as Chat } from './telegram-chat.js'
+import { LinqReplyWorkflow as LinqReply, TelegramReplyWorkflow as TelegramReply } from './workflows/telegram-reply.js'
+import { LinqLinkWorkflow as LinqLink, TelegramLinkWorkflow as TelegramLink } from './workflows/telegram-link.js'
 
-export { TelegramChat } from './telegram-chat.js'
-export { LinqReplyWorkflow, TelegramReplyWorkflow } from './workflows/telegram-reply.js'
-export { LinqLinkWorkflow, TelegramLinkWorkflow } from './workflows/telegram-link.js'
+const monitor = (env: Env & { SENTRY_DSN?: string }) => ({
+  ...sentryOptions,
+  dsn: env.SENTRY_DSN,
+  environment: env.SENTRY_ENVIRONMENT,
+  tracePropagationTargets: [],
+  rpcTracePropagationBindings: ['TELEGRAM_CHAT'],
+  integrations: [Sentry.vercelAIIntegration({ recordInputs: false, recordOutputs: false })],
+})
 
-export default {
+export const TelegramChat = Sentry.instrumentAgentWithSentry(monitor, Chat)
+export const TelegramReplyWorkflow = Sentry.instrumentWorkflowWithSentry(monitor, TelegramReply)
+export const TelegramLinkWorkflow = Sentry.instrumentWorkflowWithSentry(monitor, TelegramLink)
+export const LinqReplyWorkflow = Sentry.instrumentWorkflowWithSentry(monitor, LinqReply)
+export const LinqLinkWorkflow = Sentry.instrumentWorkflowWithSentry(monitor, LinqLink)
+
+export default Sentry.withSentry(monitor, {
   async fetch(request, env) {
     const { pathname } = new URL(request.url)
     if (pathname === '/telegram/webhook' && request.method === 'POST') {
@@ -51,6 +67,7 @@ export default {
             return new Response(null, { status: 204 })
           }
           console.error('Account link workflow could not be started', channel)
+          Sentry.logger.error('Account link workflow could not be started', { channel, operation_id: channelRunId(link.data) })
           return new Response('Account linking unavailable', { status: 503 })
         }
       }
@@ -63,7 +80,7 @@ export default {
 
     return new Response('404 Not Found', { status: 404 })
   },
-} satisfies ExportedHandler<Env>
+} satisfies ExportedHandler<Env>)
 
 function matchesSecret(received: string | null, expected: string) {
   return received !== null && timingSafeEqual(
@@ -74,6 +91,7 @@ function matchesSecret(received: string | null, expected: string) {
 
 async function startReply(env: Env, message: ChannelMessage) {
   if (!channelCredential(env, message) || !env.NEON_AI_GATEWAY_BASE_URL || !env.NEON_AI_GATEWAY_TOKEN) {
+    Sentry.logger.error('Assistant configuration missing', { channel: message.channel ?? 'telegram' })
     return new Response('Agent is unavailable', { status: 503 })
   }
   try {
@@ -82,6 +100,7 @@ async function startReply(env: Env, message: ChannelMessage) {
     return new Response(null, { status: 202, headers: { 'X-Workflow-Id': id } })
   } catch {
     console.error('Reply workflow could not be started', message.channel ?? 'telegram')
+    Sentry.logger.error('Reply workflow could not be started', { channel: message.channel ?? 'telegram', operation_id: channelRunId(message) })
     return new Response('Reply workflow unavailable', { status: 503 })
   }
 }

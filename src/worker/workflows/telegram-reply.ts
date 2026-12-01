@@ -2,8 +2,9 @@ import { WorkflowEntrypoint } from 'cloudflare:workers'
 import type { WorkflowEvent, WorkflowStep } from 'cloudflare:workers'
 import { NonRetryableError } from 'cloudflare:workflows'
 import { getAgentByName } from 'agents'
+import { logger } from '@sentry/cloudflare'
 import { neonRateLimit, telegramGenerationFailure } from '../../ai.js'
-import { channelConversation, isChannelMessage } from '../../channel-message.js'
+import { channelConversation, channelRunId, isChannelMessage } from '../../channel-message.js'
 import type { ChannelMessage, ChannelWorkflowInput } from '../../channel-message.js'
 import { sendChannelTyping } from '../../channel-delivery.js'
 
@@ -30,6 +31,7 @@ export class TelegramReplyWorkflow extends WorkflowEntrypoint<Env, ChannelWorkfl
     }
 
     const name = channelConversation(message)
+    const metadata = { channel: message.channel ?? 'telegram', operation_id: channelRunId(message) }
     try {
       let reply: string
       try {
@@ -40,7 +42,11 @@ export class TelegramReplyWorkflow extends WorkflowEntrypoint<Env, ChannelWorkfl
             const agent = await getAgentByName(this.env.TELEGRAM_CHAT, name)
             return await agent.replyToUpdate(message)
           } catch (error) {
-            if (error instanceof Error && error.message === neonRateLimit) throw error
+            if (error instanceof Error && error.message === neonRateLimit) {
+              logger.warn('Assistant generation rate limited', metadata)
+              throw error
+            }
+            logger.error('Assistant generation failed', metadata)
             throw new NonRetryableError(error instanceof Error ? error.message : 'Assistant generation failed')
           } finally {
             clearInterval(refresh)
@@ -63,14 +69,24 @@ export class TelegramReplyWorkflow extends WorkflowEntrypoint<Env, ChannelWorkfl
   }
 
   private async deliver(step: WorkflowStep, name: string, message: ChannelMessage, text: string) {
+    const metadata = { channel: message.channel ?? 'telegram', operation_id: channelRunId(message), stage: name }
     for (let attempt = 1; ; attempt++) {
       const stepName = attempt === 1 ? name : `${name}-${attempt}`
       const delivery = await step.do(stepName, { retries: { limit: 0, delay: '1 second' } }, async () => {
-        const agent = await getAgentByName(this.env.TELEGRAM_CHAT, channelConversation(message))
-        using result = await agent.deliverUpdate(message, text, name === 'send-reply')
-        if ('messageId' in result) return { messageId: result.messageId }
-        if (attempt === 3) throw new Error('Channel still rate limited after three attempts')
-        return { retryAfter: result.retryAfter }
+        try {
+          const agent = await getAgentByName(this.env.TELEGRAM_CHAT, channelConversation(message))
+          using result = await agent.deliverUpdate(message, text, name === 'send-reply')
+          if ('messageId' in result) {
+            logger.info('Channel delivery confirmed', { ...metadata, attempt })
+            return { messageId: result.messageId }
+          }
+          logger.warn('Channel delivery rate limited', { ...metadata, attempt, retry_after_seconds: result.retryAfter })
+          if (attempt === 3) throw new Error('Channel still rate limited after three attempts')
+          return { retryAfter: result.retryAfter }
+        } catch (error) {
+          logger.error('Channel delivery failed', { ...metadata, attempt })
+          throw error
+        }
       })
       if ('messageId' in delivery) return delivery.messageId
       await step.sleep(`${stepName}-rate-limit`, `${delivery.retryAfter} seconds`)

@@ -28,6 +28,14 @@ For the Worker, put local secrets in `src/worker/.dev.vars` and run `npm run dev
 
 `npm run build` checks the Hono code. `npm run build:worker` generates binding types and checks the Worker. `npm test` covers routing and the mocked Hono webhook.
 
+## Sentry
+
+Set `SENTRY_DSN` from the `personal-assistant` Sentry project in Railway and `src/.env`. Set `SENTRY_DSN` from `personal-assistant-worker` as a Worker secret and in `src/worker/.dev.vars`. For local Worker traces, run `npm run dev:worker -- --env dev`.
+
+Sentry samples all bot traces and errors. Health checks are excluded from tracing. Railway releases use the Git commit SHA when deployed from GitHub. Cloudflare releases use the Worker version ID by default. Upload source maps for the exact Worker bundle during release so its stack traces point to TypeScript.
+
+Filter Sentry Logs by `channel` and `operation_id` to connect webhook, account linking, generation, and delivery events. The Worker traces individual AI SDK model and tool calls, with model and token usage where provided. Prompts, replies, and tool inputs and outputs are excluded.
+
 ## Connect an iMessage line
 
 1. Apply the schema with `npm run db:push` against the intended Neon database. The new platform value is `linq`.
